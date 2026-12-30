@@ -4,8 +4,7 @@ Routage, journal, reversal, anti-fraude, compensation et tokenisation.
 
 **Sprint 1, équipe B.** Le dépôt contient le switch issu de
 [CartatiGigaRepo à la révision `930f271`](https://github.com/AlaaBoustari/CartatiGigaRepo/tree/930f271fe9b921dc6c9b61f3109eb0a866ef6ae9/cartati-switch).
-Le périmètre de S couvre l’endpoint, les contrats et leurs tests. Les preuves
-attendues sur l’environnement commun sont suivies dans [les notes de déploiement](docs/deploiement-sprint-1.md).
+Le périmètre de S couvre l’endpoint, les contrats et leurs tests.
 
 | Service | Rôle |
 |---|---|
