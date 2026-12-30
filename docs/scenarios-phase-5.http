@@ -1,0 +1,60 @@
+# Scénarios de la phase 5 : payer avec le téléphone.
+# À jouer dans l'ordre avec l'extension « REST Client » de VS Code. Tout doit être lancé (LANCER-TOUT.ps1).
+# Les mots de passe sont demandés à l'exécution : ils se trouvent dans cartati-emetteur/comptes-demo.txt
+# et ne doivent jamais être écrits ici.
+#
+# Avant de commencer : http://localhost:4300/telephone (compte CLIENT), « Ajouter à ce téléphone », « Payer »,
+# puis « Copier le contenu ». Le code est valable 60 secondes : se connecter à l'étape 1 AVANT de le copier.
+# À chaque question « qr », coller ce contenu tel quel.
+
+@gateway = http://localhost:8088
+
+### 1. Le commerçant se connecte (200, role COMMERCANT)
+# @name commercant
+# @prompt motDePasseCommercant Mot de passe de 0633333333
+POST {{gateway}}/api/auth/login
+Content-Type: application/json
+
+{ "phoneNumber": "0633333333", "password": "{{motDePasseCommercant}}" }
+
+### 2. Payer 35 DH avec le QR code (200, AUTORISEE)
+# @name telephone
+# @prompt qr Contenu copié sur la page Téléphone
+POST {{gateway}}/api/merchants/me/terminal/payments
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "requestId": "{{$guid}}", "amount": 3500, "wallet": {{qr}} }
+
+### 3. Rejouer le MÊME QR code : refusé avant la banque (200, REFUSEE, SUSPICION_FRAUDE)
+# @prompt qr Contenu copié sur la page Téléphone
+POST {{gateway}}/api/merchants/me/terminal/payments
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "requestId": "{{$guid}}", "amount": 3500, "wallet": {{qr}} }
+
+### 4. QR code inventé (200, REFUSEE, SUSPICION_FRAUDE)
+POST {{gateway}}/api/merchants/me/terminal/payments
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "requestId": "{{$guid}}", "amount": 3500, "wallet": { "type": "JETON", "token": "tok_AAAAAAAAAAAAAAAAAAAAAAAA", "cryptogram": "0000000000000000000000000000000000000000000000000000000000000000", "counter": 1, "generatedAt": "2027-01-01T10:00:00Z" } }
+
+### 5. Ni carte ni QR code (400, VALIDATION_ERROR)
+POST {{gateway}}/api/merchants/me/terminal/payments
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "requestId": "{{$guid}}", "amount": 3500 }
+
+### 6. Encaisser le paiement par téléphone (200, CAPTUREE)
+POST {{gateway}}/api/merchants/me/payments/{{telephone.response.body.$.transactionId}}/capture
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+
+### 7. Sécurité : le service de jetons n'est pas ouvert par la gateway (404)
+POST {{gateway}}/internal/tokens
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "pan": "9999010000000000", "expiry": "2030-01" }

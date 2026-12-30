@@ -1,0 +1,143 @@
+# Scénarios de la phase 3 : encaisser, annuler, rembourser, compenser.
+# À jouer dans l'ordre avec l'extension « REST Client » de VS Code. Tout doit être lancé (LANCER-TOUT.ps1).
+# Les mots de passe sont demandés à l'exécution : ils se trouvent dans cartati-emetteur/comptes-demo.txt
+# et ne doivent jamais être écrits ici.
+#
+# L'étape 19 clôture la journée du switch. Chaque clôture à la main ouvre la journée suivante.
+
+@gateway = http://localhost:8088
+
+### 1. Le commerçant se connecte (200, role COMMERCANT)
+# @name commercant
+# @prompt motDePasseCommercant Mot de passe de 0633333333
+POST {{gateway}}/api/auth/login
+Content-Type: application/json
+
+{ "phoneNumber": "0633333333", "password": "{{motDePasseCommercant}}" }
+
+### 2. Le client se connecte (200, role CLIENT)
+# @name client
+# @prompt motDePasseClient Mot de passe de 0622222222
+POST {{gateway}}/api/auth/login
+Content-Type: application/json
+
+{ "phoneNumber": "0622222222", "password": "{{motDePasseClient}}" }
+
+### 3. L'agent de la banque se connecte (200, role AGENT)
+# @name agent
+# @prompt motDePasseAgent Mot de passe de 0611111111
+POST {{gateway}}/api/auth/login
+Content-Type: application/json
+
+{ "phoneNumber": "0611111111", "password": "{{motDePasseAgent}}" }
+
+### 4. L'enseignant se connecte (200, role ENSEIGNANT)
+# @name enseignant
+# @prompt motDePasseEnseignant Mot de passe de 0644444444
+POST {{gateway}}/api/auth/login
+Content-Type: application/json
+
+{ "phoneNumber": "0644444444", "password": "{{motDePasseEnseignant}}" }
+
+### 5. Les cartes du client (200)
+# @name cartes
+GET {{gateway}}/api/issuer/me/cards
+Authorization: Bearer {{client.response.body.$.accessToken}}
+
+### 6. Le numéro complet de sa carte (200)
+# @name carte
+POST {{gateway}}/api/issuer/me/cards/{{cartes.response.body.$[0].id}}/reveal
+Authorization: Bearer {{client.response.body.$.accessToken}}
+
+### 7. Payer 100 DH au terminal : l'argent est seulement réservé (200, AUTORISEE)
+# @name paye
+POST {{gateway}}/api/merchants/me/terminal/payments
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "requestId": "{{$guid}}", "amount": 10000, "card": { "pan": "{{carte.response.body.$.pan}}", "expiry": "{{carte.response.body.$.expiry}}", "cvv": "{{carte.response.body.$.cvv}}" } }
+
+### 8. Encaisser : le compte du client est débité (200, CAPTUREE)
+# @name encaisse
+POST {{gateway}}/api/merchants/me/payments/{{paye.response.body.$.transactionId}}/capture
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+
+### 9. Encaisser une deuxième fois : rien ne change (200, CAPTUREE)
+POST {{gateway}}/api/merchants/me/payments/{{paye.response.body.$.transactionId}}/capture
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+
+### 10. Trop tard pour annuler (409, INVALID_TRANSITION)
+POST {{gateway}}/api/merchants/me/payments/{{paye.response.body.$.transactionId}}/cancel
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+
+### 11. Rembourser 40 DH sur 100 (200, CAPTUREE)
+POST {{gateway}}/api/merchants/me/payments/{{paye.response.body.$.transactionId}}/refunds
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "refundId": "{{$guid}}", "amount": 4000 }
+
+### 12. Rembourser 61 DH : il ne reste que 60 DH (422, REFUND_LIMIT_EXCEEDED)
+POST {{gateway}}/api/merchants/me/payments/{{paye.response.body.$.transactionId}}/refunds
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "refundId": "{{$guid}}", "amount": 6100 }
+
+### 13. Rembourser les 60 DH restants (200, REMBOURSEE)
+POST {{gateway}}/api/merchants/me/payments/{{paye.response.body.$.transactionId}}/refunds
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "refundId": "{{$guid}}", "amount": 6000 }
+
+### 14. Un autre paiement de 30 DH (200, AUTORISEE)
+# @name autre
+POST {{gateway}}/api/merchants/me/terminal/payments
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "requestId": "{{$guid}}", "amount": 3000, "card": { "pan": "{{carte.response.body.$.pan}}", "expiry": "{{carte.response.body.$.expiry}}", "cvv": "{{carte.response.body.$.cvv}}" } }
+
+### 15. L'annuler avant l'encaissement : l'argent réservé est rendu (200, ANNULEE)
+POST {{gateway}}/api/merchants/me/payments/{{autre.response.body.$.transactionId}}/cancel
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+
+### 16. Un dernier paiement de 25 DH (200, AUTORISEE)
+# @name dernier
+POST {{gateway}}/api/merchants/me/terminal/payments
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "requestId": "{{$guid}}", "amount": 2500, "card": { "pan": "{{carte.response.body.$.pan}}", "expiry": "{{carte.response.body.$.expiry}}", "cvv": "{{carte.response.body.$.cvv}}" } }
+
+### 17. L'encaisser (200, CAPTUREE)
+POST {{gateway}}/api/merchants/me/payments/{{dernier.response.body.$.transactionId}}/capture
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+
+### 18. Sécurité : un commerçant ne clôture pas la journée (403)
+POST {{gateway}}/api/switch/clearing/closings
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "forgetOne": false }
+
+### 19. Clôturer en oubliant exprès la dernière opération (200)
+POST {{gateway}}/api/switch/clearing/closings
+Authorization: Bearer {{enseignant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "forgetOne": true }
+
+### 20. Attendre 5 secondes : la banque a importé le fichier et trouvé l'écart (200, IMPORTE, ABSENTE_SWITCH)
+# @name fichiers
+GET {{gateway}}/api/issuer/agent/clearing-files
+Authorization: Bearer {{agent.response.body.$.accessToken}}
+
+### 21. Sécurité : un client ne voit pas les fichiers (403)
+GET {{gateway}}/api/issuer/agent/clearing-files
+Authorization: Bearer {{client.response.body.$.accessToken}}
+
+### 22. Le relevé du commerçant pour cette journée (200, ENCAISSEMENT, REMBOURSEMENT)
+GET {{gateway}}/api/merchants/me/statements/{{encaisse.response.body.$.clearingDate}}
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
