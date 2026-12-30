@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Seuls les fichiers du switch peuvent s'exécuter ici. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+  <title>Switch - Mode panne</title>
+  <link rel="stylesheet" href="/enseignant/console.css">
+  <script src="/enseignant/console.js" defer></script>
+</head>
+<body>
+  <header>
+    <strong>Switch interbancaire</strong>
+    <button id="logout" class="link" hidden>Se déconnecter</button>
+  </header>
+
+  <main>
+    <section id="login" class="panel narrow">
+      <h1>Accès enseignant</h1>
+      <form>
+        <label>Numéro de téléphone
+          <input name="phoneNumber" inputmode="numeric" autocomplete="username" maxlength="10" required pattern="0[5-7][0-9]{8}">
+        </label>
+        <label>Mot de passe
+          <input name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <label id="new-password" hidden>Nouveau mot de passe
+          <input name="newPassword" type="password" autocomplete="new-password">
+          <small>Votre mot de passe est provisoire. Choisissez-en un de 10 caractères ou plus, avec minuscule, majuscule et chiffre.</small>
+        </label>
+        <p class="error" role="alert" hidden></p>
+        <button class="primary">Se connecter</button>
+      </form>
+    </section>
+
+    <div id="console" hidden>
+      <h1>Mode panne</h1>
+      <p class="error" role="alert" hidden></p>
+      <div id="modes" role="group" aria-label="Choisir une panne"></div>
+      <dl id="state"></dl>
+
+      <h2>Compensation</h2>
+      <p class="muted">Chaque soir à 23 h (temps universel), le switch écrit le fichier du jour et prévient la banque. Ici, on peut clôturer tout de suite.</p>
+      <dl id="clearing"></dl>
+      <form id="closing">
+        <label class="inline"><input type="checkbox" name="forgetOne"> Oublier la dernière opération dans le fichier, pour montrer un écart</label>
+        <button class="primary">Clôturer la journée</button>
+      </form>
+      <div id="files"></div>
+      <pre id="content" hidden></pre>
+
+      <h2>Journal des transactions</h2>
+      <p class="muted">Les 20 dernières. Mise à jour toutes les 2 secondes.</p>
+      <div id="journal"></div>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,46 @@
+server:
+  port: 8091
+
+spring:
+  application:
+    name: tokenization-service
+  datasource:
+    url: ${TOKENIZATION_DB_URL:jdbc:postgresql://localhost:5442/bankati_tokenization}
+    username: ${DB_USERNAME:cardflow}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  jackson:
+    default-property-inclusion: non_null
+    mapper:
+      allow-coercion-of-scalars: false
+    deserialization:
+      accept-float-as-int: false
+      fail-on-unknown-properties: true
+
+bankati:
+  user-service:
+    url: ${USER_SERVICE_URL:http://localhost:8081}
+  jwt:
+    jwks-uri: ${bankati.user-service.url}/.well-known/jwks.json
+  tokens:
+    # Sans valeur par défaut : le service refuse de démarrer si la clé manque.
+    vault-key: ${TOKEN_VAULT_KEY}
+    # Durée de vie d'un QR code
+    validity: 60s
+    # Avance tolérée de l'horloge du téléphone
+    clock-skew: 10s
+
+management:
+  tracing:
+    enabled: ${TRACING_ENABLED:false}
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+logging:
+  pattern:
+    level: "%5p [%X{correlationId:-}] [%X{transactionId:-}]"
