@@ -1,0 +1,145 @@
+# Scénarios de la phase 2 : les pannes. À jouer dans l'ordre avec l'extension « REST Client » de VS Code.
+# Tout doit être lancé (LANCER-TOUT.ps1). Les mots de passe sont demandés à l'exécution :
+# ils se trouvent dans cartati-emetteur/comptes-demo.txt et ne doivent jamais être écrits ici.
+#
+# Pour voir les étapes en direct : http://localhost:8088/enseignant/index.html (compte ENSEIGNANT).
+# B refuse la 6e demande d'une même carte en une minute : attendre une minute avant de tout rejouer.
+
+@gateway = http://localhost:8088
+
+### 1. L'enseignant se connecte (200, role ENSEIGNANT)
+# @name enseignant
+# @prompt motDePasseEnseignant Mot de passe de 0644444444
+POST {{gateway}}/api/auth/login
+Content-Type: application/json
+
+{ "phoneNumber": "0644444444", "password": "{{motDePasseEnseignant}}" }
+
+### 2. Le commerçant se connecte (200, role COMMERCANT)
+# @name commercant
+# @prompt motDePasseCommercant Mot de passe de 0633333333
+POST {{gateway}}/api/auth/login
+Content-Type: application/json
+
+{ "phoneNumber": "0633333333", "password": "{{motDePasseCommercant}}" }
+
+### 3. Le client se connecte (200, role CLIENT)
+# @name client
+# @prompt motDePasseClient Mot de passe de 0622222222
+POST {{gateway}}/api/auth/login
+Content-Type: application/json
+
+{ "phoneNumber": "0622222222", "password": "{{motDePasseClient}}" }
+
+### 4. Ses cartes (200)
+# @name cartes
+GET {{gateway}}/api/issuer/me/cards
+Authorization: Bearer {{client.response.body.$.accessToken}}
+
+### 5. Le numéro complet de sa carte (200)
+# @name carte
+POST {{gateway}}/api/issuer/me/cards/{{cartes.response.body.$[0].id}}/reveal
+Authorization: Bearer {{client.response.body.$.accessToken}}
+
+### 6. Sécurité : un commerçant ne peut pas provoquer une panne (403)
+PUT {{gateway}}/api/switch/failure-mode
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "mode": "BANQUE_LENTE" }
+
+### 7. Panne « message dupliqué » (200, MESSAGE_DUPLIQUE)
+PUT {{gateway}}/api/switch/failure-mode
+Authorization: Bearer {{enseignant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "mode": "MESSAGE_DUPLIQUE" }
+
+### 8. La demande part deux fois, une seule réservation (200, AUTORISEE)
+POST {{gateway}}/api/merchants/me/terminal/payments
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "requestId": "{{$guid}}", "amount": 2000, "card": { "pan": "{{carte.response.body.$.pan}}", "expiry": "{{carte.response.body.$.expiry}}", "cvv": "{{carte.response.body.$.cvv}}" } }
+
+### 9. Panne « réponse perdue » (200, REPONSE_PERDUE)
+PUT {{gateway}}/api/switch/failure-mode
+Authorization: Bearer {{enseignant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "mode": "REPONSE_PERDUE" }
+
+### 10. La banque a réservé 30 DH, mais personne ne le sait (200, EN_ATTENTE)
+# @name perdue
+POST {{gateway}}/api/merchants/me/terminal/payments
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "requestId": "{{$guid}}", "amount": 3000, "card": { "pan": "{{carte.response.body.$.pan}}", "expiry": "{{carte.response.body.$.expiry}}", "cvv": "{{carte.response.body.$.cvv}}" } }
+
+### 11. Attendre 10 secondes : le paiement s'est annulé tout seul (200, ANNULEE)
+GET {{gateway}}/api/shop/payments/{{perdue.response.body.$.transactionId}}
+
+### 12. Panne « banque lente » (200, BANQUE_LENTE)
+PUT {{gateway}}/api/switch/failure-mode
+Authorization: Bearer {{enseignant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "mode": "BANQUE_LENTE" }
+
+### 13. B attend 5 secondes, pas plus (200, EN_ATTENTE)
+# @name lente
+POST {{gateway}}/api/merchants/me/terminal/payments
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "requestId": "{{$guid}}", "amount": 4000, "card": { "pan": "{{carte.response.body.$.pan}}", "expiry": "{{carte.response.body.$.expiry}}", "cvv": "{{carte.response.body.$.cvv}}" } }
+
+### 14. Attendre 10 secondes : annulé, même si la demande est arrivée après l'annulation (200, ANNULEE)
+GET {{gateway}}/api/shop/payments/{{lente.response.body.$.transactionId}}
+
+### 15. Panne « banque indisponible » (200, BANQUE_INDISPONIBLE)
+PUT {{gateway}}/api/switch/failure-mode
+Authorization: Bearer {{enseignant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "mode": "BANQUE_INDISPONIBLE" }
+
+### 16. Rien n'est parti : refus immédiat, sans annulation (200, REFUSEE, BANQUE_INDISPONIBLE)
+POST {{gateway}}/api/merchants/me/terminal/payments
+Authorization: Bearer {{commercant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "requestId": "{{$guid}}", "amount": 5000, "card": { "pan": "{{carte.response.body.$.pan}}", "expiry": "{{carte.response.body.$.expiry}}", "cvv": "{{carte.response.body.$.cvv}}" } }
+
+### 17. Fin des pannes (200, AUCUNE)
+PUT {{gateway}}/api/switch/failure-mode
+Authorization: Bearer {{enseignant.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "mode": "AUCUNE" }
+
+### 18. Le journal montre chaque étape, avec les numéros masqués (200, DEMANDE_TARDIVE)
+GET {{gateway}}/api/switch/transactions
+Authorization: Bearer {{enseignant.response.body.$.accessToken}}
+
+### 19. Le client baisse ses plafonds à 2 000 et 10 000 DH (200, ACTIVE)
+PUT {{gateway}}/api/issuer/me/cards/{{cartes.response.body.$[0].id}}/limits
+Authorization: Bearer {{client.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "dailyLimit": 200000, "monthlyLimit": 1000000 }
+
+### 20. Plus que le maximum de la banque (400, INVALID_LIMITS)
+PUT {{gateway}}/api/issuer/me/cards/{{cartes.response.body.$[0].id}}/limits
+Authorization: Bearer {{client.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "dailyLimit": 9000000, "monthlyLimit": 90000000 }
+
+### 21. Il remet ses plafonds de départ (200, ACTIVE)
+PUT {{gateway}}/api/issuer/me/cards/{{cartes.response.body.$[0].id}}/limits
+Authorization: Bearer {{client.response.body.$.accessToken}}
+Content-Type: application/json
+
+{ "dailyLimit": 500000, "monthlyLimit": 2000000 }
