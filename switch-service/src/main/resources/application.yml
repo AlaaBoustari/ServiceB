@@ -1,0 +1,100 @@
+server:
+  port: 8090
+
+spring:
+  application:
+    name: switch-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5442/bankati_switch}
+    username: ${DB_USERNAME:cardflow}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  jackson:
+    default-property-inclusion: non_null
+    mapper:
+      allow-coercion-of-scalars: false
+    deserialization:
+      # 199.90 est rejeté. Par défaut, Jackson le tronquerait en 199 sans rien dire.
+      accept-float-as-int: false
+      fail-on-unknown-properties: true
+  task:
+    scheduling:
+      pool:
+        # Annulations, captures, annonces et clôture : une tâche lente ne doit pas bloquer les autres.
+        size: 5
+  mvc:
+    format:
+      date: iso
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:cardflow}
+    password: ${RABBITMQ_PASSWORD}
+    # RabbitMQ confirme chaque message : sans confirmation, l'annonce est renvoyée.
+    publisher-confirm-type: simple
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+  retry:
+    instances:
+      service-token:
+        max-attempts: 2
+        wait-duration: 200ms
+        retry-exceptions:
+          - org.springframework.web.client.ResourceAccessException
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+
+bankati:
+  user-service:
+    url: ${USER_SERVICE_URL:http://localhost:8081}
+  jwt:
+    jwks-uri: ${bankati.user-service.url}/.well-known/jwks.json
+  service-client:
+    id: switch-service
+    secret: ${SWITCH_CLIENT_SECRET}
+  keys:
+    card-fingerprint: ${CARD_FINGERPRINT_KEY}
+  tokenization:
+    url: ${TOKENIZATION_SERVICE_URL:http://localhost:8091}
+  # Adresse de chaque banque émettrice. La table bin_routes dit quelle banque possède quel BIN.
+  issuers:
+    urls:
+      BANQUE_C: ${ISSUER_SERVICE_URL:http://localhost:8082}
+    connect-timeout: 1s
+    read-timeout: 5s
+  clearing:
+    # Heure UTC de clôture de la journée de compensation
+    closing-time: "23:00"
+    acquirer-code: BANQUE_A
+  fraud:
+    max-requests-per-minute: 5
+    max-amount: 20000.00
+    country-window: 1h
+
+management:
+  tracing:
+    enabled: ${TRACING_ENABLED:false}
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+logging:
+  pattern:
+    level: "%5p [%X{correlationId:-}] [%X{transactionId:-}]"
