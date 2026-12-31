@@ -94,7 +94,13 @@ public class ReversalService {
         SwitchTransaction t = journal.find(id).orElseThrow();
         switch (issuerClient.cancel(relay.issuerOf(t),
                 new CancellationRequest(id, reversal.getReason(), reversal.getCreatedAt()))) {
-            case Outcome.Answered<CancellationResponse>(CancellationResponse answer) -> store.confirmed(id, answer);
+            case Outcome.Answered<CancellationResponse>(CancellationResponse answer) -> {
+                if (id.equals(answer.transactionId())) {
+                    store.confirmed(id, answer);
+                } else {
+                    store.failed(id, "confirmation reçue pour une autre transaction");
+                }
+            }
             case Outcome.NotSent<CancellationResponse>(String reason) -> store.failed(id, reason);
             case Outcome.Unknown<CancellationResponse>(String reason) -> store.failed(id, reason);
         }
