@@ -50,6 +50,7 @@ powershell -ExecutionPolicy Bypass -File .\stop-local.ps1
 ## Documents
 
 - [Parcours d’une requête, Sprint 0](docs/parcours-requete.md)
+- [Sprint 2, délais et démonstration du mode panne](docs/sprint-2-resilience.md)
 - [Règles communes](contracts/REGLES-COMMUNES.md) : statuts, codes, délais, ports, sécurité
 - [Hypothèses à valider](contracts/HYPOTHESES.md)
 - [Événements et fichier de compensation](contracts/EVENEMENTS.md)

@@ -5,6 +5,7 @@ import java.net.http.HttpConnectTimeoutException;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -72,7 +73,8 @@ public class IssuerClient {
      * peut-être bloqué. Ses renvois sont déjà espacés jusqu'à 60 secondes, elle ne surcharge pas la banque.
      */
     public Outcome<CancellationResponse> cancel(String issuerCode, CancellationRequest request) {
-        return call(issuerCode, token -> {
+        return call(issuerCode, () -> {
+            String token = serviceToken();
             failures.checkReachable();
             return post(issuerCode, token, "/internal/cancellations", request, CancellationResponse.class);
         });
@@ -89,7 +91,8 @@ public class IssuerClient {
 
     /** 404, 409 et 422 sont des refus définitifs : renvoyer la même demande ne changerait rien. */
     private Outcome<SettlementAnswer> settle(String issuerCode, String path, Object request) {
-        return call(issuerCode, token -> {
+        return call(issuerCode, () -> {
+            String token = serviceToken();
             failures.checkReachable();
             try {
                 post(issuerCode, token, path, request, Map.class);
@@ -102,15 +105,26 @@ public class IssuerClient {
     }
 
     private <T> Outcome<T> payment(String issuerCode, UUID transactionId, Function<String, T> send) {
-        CircuitBreaker breaker = breakers.circuitBreaker(issuerCode);
-        return call(issuerCode, token -> {
+        return call(issuerCode, () -> {
+            CircuitBreaker breaker = breakers.circuitBreaker(issuerCode);
             if (!breaker.tryAcquirePermission()) {
                 throw new CircuitOpenException();
+            }
+            String token;
+            try {
+                token = serviceToken();
+            } catch (RuntimeException ex) {
+                // Un échec chez user-service ne consomme pas un essai du disjoncteur de la banque.
+                breaker.releasePermission();
+                throw ex;
             }
             long start = breaker.getCurrentTimestamp();
             try {
                 failures.checkReachable(transactionId);
                 T response = send.apply(token);
+                if (response == null) {
+                    throw new RestClientException("Réponse vide de la banque");
+                }
                 breaker.onSuccess(breaker.getCurrentTimestamp() - start, breaker.getTimestampUnit());
                 return response;
             } catch (HttpClientErrorException ex) {
@@ -133,21 +147,17 @@ public class IssuerClient {
     }
 
     /** Traduit tout ce qui peut arriver sur le réseau en trois cas : répondu, jamais parti, inconnu. */
-    private <T> Outcome<T> call(String issuerCode, Function<String, T> exchange) {
+    private <T> Outcome<T> call(String issuerCode, Supplier<T> exchange) {
         if (!issuers.containsKey(issuerCode)) {
             return new Outcome.NotSent<>("aucune adresse configurée pour " + issuerCode);
         }
-        String token;
         try {
-            token = tokens.get(AUDIENCE);
-        } catch (RestClientException ex) {
-            return new Outcome.NotSent<>("jeton de service indisponible");
-        }
-        try {
-            T response = exchange.apply(token);
+            T response = exchange.get();
             return response == null ? new Outcome.Unknown<>("réponse vide") : new Outcome.Answered<>(response);
         } catch (CircuitOpenException ex) {
             return new Outcome.NotSent<>("disjoncteur ouvert, la banque n'est pas appelée");
+        } catch (ServiceTokenUnavailableException ex) {
+            return new Outcome.NotSent<>("jeton de service indisponible");
         } catch (HttpClientErrorException ex) {
             if (ex.getStatusCode() == HttpStatus.CONFLICT) {
                 return new Outcome.Unknown<>("conflit signalé par la banque");
@@ -162,6 +172,14 @@ public class IssuerClient {
         }
     }
 
+    private String serviceToken() {
+        try {
+            return tokens.get(AUDIENCE);
+        } catch (RestClientException ex) {
+            throw new ServiceTokenUnavailableException();
+        }
+    }
+
     private static boolean neverConnected(Throwable error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
             if (cause instanceof ConnectException || cause instanceof HttpConnectTimeoutException) {
@@ -172,5 +190,8 @@ public class IssuerClient {
     }
 
     private static final class CircuitOpenException extends RuntimeException {
+    }
+
+    private static final class ServiceTokenUnavailableException extends RuntimeException {
     }
 }
