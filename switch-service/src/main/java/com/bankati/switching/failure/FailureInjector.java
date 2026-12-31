@@ -46,15 +46,14 @@ public class FailureInjector {
     /** À appeler avant d'envoyer un paiement. */
     public void checkReachable(UUID transactionId) {
         if (failures.current().mode() == FailureMode.BANQUE_INDISPONIBLE) {
-            trace(transactionId, FailureMode.BANQUE_INDISPONIBLE);
+            throw unavailable(transactionId);
         }
-        checkReachable();
     }
 
     /** Une banque indisponible ne reçoit pas non plus les annulations. */
     public void checkReachable() {
         if (failures.current().mode() == FailureMode.BANQUE_INDISPONIBLE) {
-            throw new ResourceAccessException("Panne simulée", new ConnectException("banque indisponible"));
+            throw unavailable();
         }
     }
 
@@ -62,7 +61,8 @@ public class FailureInjector {
     public AuthorizationResponse disturb(UUID transactionId, Supplier<AuthorizationResponse> send) {
         FailureMode mode = failures.current().mode();
         return switch (mode) {
-            case AUCUNE, BANQUE_INDISPONIBLE -> send.get();
+            case AUCUNE -> send.get();
+            case BANQUE_INDISPONIBLE -> throw unavailable(transactionId);
             case BANQUE_LENTE -> {
                 trace(transactionId, mode);
                 sendLate(transactionId, inSameContext(send));
@@ -109,6 +109,15 @@ public class FailureInjector {
 
     private void trace(UUID transactionId, FailureMode mode) {
         journal.record(transactionId, "PANNE_SIMULEE", mode.name());
+    }
+
+    private ResourceAccessException unavailable(UUID transactionId) {
+        trace(transactionId, FailureMode.BANQUE_INDISPONIBLE);
+        return unavailable();
+    }
+
+    private static ResourceAccessException unavailable() {
+        return new ResourceAccessException("Panne simulée", new ConnectException("banque indisponible"));
     }
 
     /** Un autre thread n'a pas les identifiants de log de la requête : on les lui copie. */
