@@ -1,0 +1,26 @@
+{
+  "schemaVersion": "2.2",
+  "description": "Deploy a published ServiceB switch image by digest.",
+  "parameters": {
+    "ImageDigest": {
+      "type": "String",
+      "description": "SHA-256 digest of the published switch image.",
+      "allowedPattern": "^sha256:[0-9a-f]{64}$",
+      "interpolationType": "ENV_VAR"
+    }
+  },
+  "mainSteps": [
+    {
+      "action": "aws:runShellScript",
+      "name": "deploySwitch",
+      "precondition": { "StringEquals": ["platformType", "Linux"] },
+      "inputs": {
+        "timeoutSeconds": "390",
+        "runCommand": [
+          "set -eu",
+          "exec /usr/local/sbin/cartati-deploy-b \"${SSM_ImageDigest:?ImageDigest is required}\""
+        ]
+      }
+    }
+  ]
+}
