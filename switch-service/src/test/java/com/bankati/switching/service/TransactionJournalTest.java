@@ -15,8 +15,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import com.bankati.switching.domain.Channel;
+import com.bankati.switching.domain.CancellationReason;
 import com.bankati.switching.domain.Money;
 import com.bankati.switching.domain.RefusalCode;
+import com.bankati.switching.domain.Reversal;
 import com.bankati.switching.domain.SwitchTransaction;
 import com.bankati.switching.domain.TransactionEvent;
 import com.bankati.switching.domain.TransactionStatus;
@@ -26,6 +28,26 @@ import com.bankati.switching.repository.SwitchTransactionRepository;
 import com.bankati.switching.repository.TransactionEventRepository;
 
 class TransactionJournalTest {
+    @Test
+    void timeoutKeepsTheTransactionPendingAndEnqueuesOnlyOneReversal() {
+        var transactions = mock(SwitchTransactionRepository.class);
+        var reversals = mock(ReversalRepository.class);
+        var journal = new TransactionJournal(transactions, mock(TransactionEventRepository.class), reversals);
+        var id = UUID.randomUUID();
+        var transaction = new SwitchTransaction(id, "request-hash", Money.fromCents(19990), "MAD",
+                Channel.TERMINAL, UUID.randomUUID(), "Boutique test", "MA", false);
+        when(transactions.findByIdForUpdate(id)).thenReturn(Optional.of(transaction));
+        when(reversals.existsById(id)).thenReturn(false, true);
+
+        assertThat(journal.unknownResult(id, "délai dépassé").getStatus()).isEqualTo(TransactionStatus.EN_ATTENTE);
+        assertThat(journal.unknownResult(id, "délai dépassé").getStatus()).isEqualTo(TransactionStatus.EN_ATTENTE);
+
+        var reversal = ArgumentCaptor.forClass(Reversal.class);
+        verify(reversals).save(reversal.capture());
+        assertThat(reversal.getValue().getTransactionId()).isEqualTo(id);
+        assertThat(reversal.getValue().getReason()).isEqualTo(CancellationReason.TIMEOUT);
+    }
+
     @Test
     void journalsTheOriginalIdAndOnlyTheMaskedCardNumber() {
         var transactions = mock(SwitchTransactionRepository.class);
