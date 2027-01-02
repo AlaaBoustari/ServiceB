@@ -30,6 +30,7 @@ import com.bankati.switching.service.SettlementStore;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import io.micrometer.observation.ObservationRegistry;
 import jakarta.validation.Valid;
 
 /**
@@ -44,13 +45,15 @@ public class SwitchController {
     private final ReversalService reversals;
     private final SettlementService settlement;
     private final SettlementStore settlements;
+    private final ObservationRegistry observations;
 
     public SwitchController(PaymentRelay relay, ReversalService reversals, SettlementService settlement,
-                            SettlementStore settlements) {
+                            SettlementStore settlements, ObservationRegistry observations) {
         this.relay = relay;
         this.reversals = reversals;
         this.settlement = settlement;
         this.settlements = settlements;
+        this.observations = observations;
     }
 
     @PostMapping("/authentications")
@@ -102,7 +105,12 @@ public class SwitchController {
     }
 
     /** Présent ensuite sur chaque ligne de log. CorrelationIdFilter vide le contexte à la fin. */
-    private static void trace(UUID transactionId) {
-        MDC.put("transactionId", transactionId.toString());
+    private void trace(UUID transactionId) {
+        String id = transactionId.toString();
+        MDC.put("transactionId", id);
+        var observation = observations.getCurrentObservation();
+        if (observation != null) {
+            observation.highCardinalityKeyValue("cartati.transaction_id", id);
+        }
     }
 }

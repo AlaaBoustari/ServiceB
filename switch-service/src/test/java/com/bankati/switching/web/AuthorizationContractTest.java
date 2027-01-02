@@ -66,6 +66,8 @@ import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import io.swagger.v3.core.util.Yaml;
 
 class AuthorizationContractTest {
+    private final io.micrometer.observation.ObservationRegistry observations =
+            io.micrometer.observation.ObservationRegistry.create();
     private static final String AUTHORIZATIONS = "/internal/authorizations";
     private static final String ISSUER_URL = "http://issuer.test";
     private static final UUID TRANSACTION_ID = UUID.fromString("7f3a1c52-2f0e-4b6d-9f57-0c1f5a4e8d21");
@@ -92,6 +94,13 @@ class AuthorizationContractTest {
 
     @BeforeEach
     void setUp() {
+        observations.observationConfig().observationHandler(
+                new io.micrometer.observation.ObservationHandler<io.micrometer.observation.Observation.Context>() {
+                    @Override
+                    public boolean supportsContext(io.micrometer.observation.Observation.Context context) {
+                        return true;
+                    }
+                });
         var converter = new MappingJackson2HttpMessageConverter(json);
         var builder = RestClient.builder().baseUrl(ISSUER_URL).messageConverters(converters -> {
             converters.removeIf(MappingJackson2HttpMessageConverter.class::isInstance);
@@ -125,7 +134,8 @@ class AuthorizationContractTest {
         var relay = new PaymentRelay(journal, mock(FraudRules.class), routes, issuerClient,
                 mock(CardFingerprint.class), mock(TokenizationClient.class));
         switchApi = MockMvcBuilders.standaloneSetup(new SwitchController(relay, mock(ReversalService.class),
-                        mock(SettlementService.class), mock(SettlementStore.class)))
+                        mock(SettlementService.class), mock(SettlementStore.class),
+                        observations))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setMessageConverters(converter)
                 .addFilters(new CorrelationIdFilter())
@@ -154,10 +164,17 @@ class AuthorizationContractTest {
     @Test
     void keepsAnUnknownIssuerResultPending() throws Exception {
         expectIssuerRequest().andRespond(withServerError());
-        var response = switchApi.perform(post(AUTHORIZATIONS).contentType(MediaType.APPLICATION_JSON).content(REQUEST))
-                .andExpect(status().isAccepted()).andReturn().getResponse();
-
-        JsonNode body = json.readTree(response.getContentAsString());
+        var request = io.micrometer.observation.Observation.start("http.server.requests", observations);
+        JsonNode body;
+        try (var scope = request.openScope()) {
+            var response = switchApi.perform(post(AUTHORIZATIONS).contentType(MediaType.APPLICATION_JSON).content(REQUEST))
+                    .andExpect(status().isAccepted()).andReturn().getResponse();
+            body = json.readTree(response.getContentAsString());
+            assertThat(request.getContext().getHighCardinalityKeyValue("cartati.transaction_id").getValue())
+                    .isEqualTo(TRANSACTION_ID.toString());
+        } finally {
+            request.stop();
+        }
         assertThat(body).isEqualTo(json.readTree(
                 """
                 {"transactionId":"%s","status":"EN_ATTENTE"}
