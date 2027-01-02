@@ -138,7 +138,8 @@ class RefundFlowTest {
         var relay = new PaymentRelay(journal, mock(FraudRules.class), routes, issuer,
                 mock(CardFingerprint.class), mock(TokenizationClient.class));
         settlements = new SettlementService(store, journal, relay, issuer);
-        api = MockMvcBuilders.standaloneSetup(new SwitchController(relay, mock(ReversalService.class), settlements, store))
+        api = MockMvcBuilders.standaloneSetup(new SwitchController(relay, mock(ReversalService.class), settlements, store,
+                        io.micrometer.observation.ObservationRegistry.NOOP))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .setMessageConverters(converter)
                 .addFilters(new CorrelationIdFilter())
