@@ -16,6 +16,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import com.bankati.switching.domain.TransactionStatus;
 import com.bankati.switching.dto.AuthenticationRequest;
 import com.bankati.switching.dto.AuthenticationResponse;
 import com.bankati.switching.dto.AuthorizationRequest;
@@ -24,6 +25,7 @@ import com.bankati.switching.dto.CancellationRequest;
 import com.bankati.switching.dto.CancellationResponse;
 import com.bankati.switching.dto.CaptureRequest;
 import com.bankati.switching.dto.RefundRequest;
+import com.bankati.switching.dto.RefundResponse;
 import com.bankati.switching.failure.FailureInjector;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
@@ -82,21 +84,35 @@ public class IssuerClient {
 
     /** Sans disjoncteur, comme une annulation : l'opération est déjà acceptée, elle doit finir par arriver. */
     public Outcome<SettlementAnswer> capture(String issuerCode, CaptureRequest request) {
-        return settle(issuerCode, "/internal/captures", request);
+        return settle(issuerCode, token -> {
+            post(issuerCode, token, "/internal/captures", request, Map.class);
+            return new SettlementAnswer(true, null);
+        });
     }
 
     public Outcome<SettlementAnswer> refund(String issuerCode, RefundRequest request) {
-        return settle(issuerCode, "/internal/refunds", request);
+        return settle(issuerCode, token -> {
+            RefundResponse answer = post(issuerCode, token, "/internal/refunds", request, RefundResponse.class);
+            if (answer == null || !request.refundId().equals(answer.refundId())
+                    || !request.transactionId().equals(answer.transactionId())
+                    || !request.clearingDate().equals(answer.clearingDate())
+                    || answer.refundedTotal() < request.amount()
+                    || (answer.transactionStatus() != TransactionStatus.CAPTUREE
+                        && answer.transactionStatus() != TransactionStatus.REMBOURSEE)) {
+                // Résultat incertain : le journal garde le refundId pour le prochain envoi.
+                throw new RestClientException("Confirmation de remboursement invalide");
+            }
+            return new SettlementAnswer(true, null);
+        });
     }
 
     /** 404, 409 et 422 sont des refus définitifs : renvoyer la même demande ne changerait rien. */
-    private Outcome<SettlementAnswer> settle(String issuerCode, String path, Object request) {
+    private Outcome<SettlementAnswer> settle(String issuerCode, Function<String, SettlementAnswer> send) {
         return call(issuerCode, () -> {
             String token = serviceToken();
             failures.checkReachable();
             try {
-                post(issuerCode, token, path, request, Map.class);
-                return new SettlementAnswer(true, null);
+                return send.apply(token);
             } catch (HttpClientErrorException.NotFound | HttpClientErrorException.Conflict
                      | HttpClientErrorException.UnprocessableEntity ex) {
                 return new SettlementAnswer(false, "HTTP " + ex.getStatusCode().value());
